@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; }
+  #stage { height: 190px; position: relative; overflow: hidden; border: 1px solid #24486c;
+    border-radius: 16px; background: radial-gradient(ellipse at center, #173a61, #081626 76%); }
+  canvas { position: absolute; inset: 0; }
+  #fallback { position: absolute; inset: 0; display: grid; place-items: center; perspective: 300px; }
+  .head { position: relative; width: 92px; height: 75px; border-radius: 32%; transform-style: preserve-3d;
+    background: linear-gradient(145deg,#b5ecff,#437dc1 53%,#164474);
+    box-shadow: 0 8px 38px #48c6ff88; animation: hover 3s ease-in-out infinite; }
+  .face { position: absolute; inset: 17px 9px 12px; border-radius: 16px; background: #09203a;
+    transform: translateZ(12px); }
+  .face::before, .face::after { content: ""; position: absolute; top: 12px; width: 8px; height: 10px;
+    border-radius: 50%; background: #91ebff; box-shadow: 0 0 10px #68e1ff; }
+  .face::before { left: 17px; } .face::after { right: 17px; }
+  .mouth { position: absolute; width: 15px; height: 3px; background: #7ee6ff;
+    bottom: 8px; left: calc(50% - 7px); border-radius: 3px; }
+  .speaking .mouth { animation: talk .25s alternate 12; }
+  @keyframes hover { 0%,100% { transform: translateY(6px) rotateY(-21deg) scale(.96); }
+    50% { transform: translateY(-8px) rotateY(21deg) scale(1.05); } }
+  @keyframes talk { to { transform: scaleY(3); } }
+</style>
+<div id="stage" role="img" aria-label="Animated blue 3D audit assistant">
+  <div id="fallback"><div class="head"><div class="face"><i class="mouth"></i></div></div></div>
+</div>
+<script type="module">
+const stage = document.querySelector("#stage");
+const fallback = document.querySelector("#fallback");
+const reply = __REPLY_ID__;
+let speechStart = performance.now();
+if (reply) fallback.classList.add("speaking");
+
+// Keep the animated offline avatar visible while the CDN loads.
+try {
+  const T = await import("https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js");
+  const renderer = new T.WebGLRenderer({ alpha: true, antialias: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  const scene = new T.Scene();
+  const camera = new T.PerspectiveCamera(37, 1, .1, 60);
+  camera.position.set(0, .35, 6.1);
+  camera.lookAt(0, 0, 0);
+
+  const robot = new T.Group();
+  scene.add(robot);
+  const shell = new T.MeshStandardMaterial({ color: 0x5698d9, metalness: .33, roughness: .29 });
+  const visor = new T.MeshStandardMaterial({ color: 0x081c35, roughness: .3 });
+  const glow = new T.MeshStandardMaterial({ color: 0x92ebff, emissive: 0x5adfff, emissiveIntensity: .8 });
+
+  function orb(material, x, y, z, sx, sy, sz) {
+    const mesh = new T.Mesh(new T.SphereGeometry(1, 32, 20), material);
+    mesh.position.set(x, y, z);
+    mesh.scale.set(sx, sy, sz);
+    robot.add(mesh);
+    return mesh;
+  }
+  orb(shell, 0, 0, 0, 1.02, .76, .64);
+  orb(visor, 0, -.02, .48, .82, .57, .28);
+  orb(glow, -.28, .12, .74, .075, .11, .045);
+  orb(glow, .28, .12, .74, .075, .11, .045);
+  const mouth = orb(glow, 0, -.22, .75, .13, .022, .04);
+  orb(shell, -1.01, 0, 0, .2, .28, .27);
+  orb(shell, 1.01, 0, 0, .2, .28, .27);
+  orb(shell, 0, .83, 0, .045, .23, .045);
+  orb(glow, 0, 1.04, 0, .11, .11, .11);
+
+  const ring = new T.Mesh(new T.TorusGeometry(1.27, .018, 8, 70), glow);
+  ring.rotation.x = Math.PI / 2.4;
+  ring.position.y = -1.03;
+  scene.add(ring);
+  scene.add(new T.HemisphereLight(0xb6e8ff, 0x1a2c66, 2.3));
+  const light = new T.DirectionalLight(0xd4efff, 2.6);
+  light.position.set(-3, 4, 5);
+  scene.add(light);
+
+  function resize() {
+    const width = stage.clientWidth;
+    const height = stage.clientHeight;
+    renderer.setSize(width, height);
+    camera.aspect = width / height;
+    camera.updateProjectionMatrix();
+  }
+  resize();
+  new ResizeObserver(resize).observe(stage);
+  stage.appendChild(renderer.domElement);
+  fallback.style.display = "none";
+  renderer.domElement.addEventListener("webglcontextlost", () => {
+    renderer.domElement.style.display = "none";
+    fallback.style.display = "grid";
+  });
+  speechStart = performance.now();
+  renderer.setAnimationLoop((time) => {
+    const t = time / 1000;
+    const talking = reply > 0 && time - speechStart < 2600;
+    robot.rotation.y = Math.sin(t * 1.65) * .46;
+    robot.position.y = .10 * Math.sin(t * 2.3);
+    robot.scale.setScalar(1 + .025 * Math.sin(t * 3));
+    mouth.scale.y = talking ? .025 + .085 * Math.abs(Math.sin(t * 18)) : .022;
+    ring.scale.setScalar(1 + .045 * Math.sin(t * 2.3));
+    renderer.render(scene, camera);
+  });
+} catch {
+  // The assistant stays usable when the CDN or WebGL is unavailable.
+}
+</script>
+</html>

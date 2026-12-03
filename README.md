@@ -2,53 +2,30 @@
 
 Smart Payables Auditor is a BS Mathematics final-year project at Bahauddin Zakariya University, Multan. Inspired by a finance internship at DHA Multan, it studies how audit rules and statistical models can help reviewers prioritize payment records and understand why each record was flagged.
 
-## Project status
+## Working demo
 
-Stage 2 contains the repository setup and Python dependencies. The dashboard entry point, audit modules and demo dataset will be added during implementation.
+The dashboard shows total invoice value, flagged records, paid-late records and duplicate copies. It includes three charts and a ranked review table. The right-hand assistant answers six audit questions using the same pandas ledger as the dashboard.
 
-## Planned features
+The first launch generates 2,000 reproducible fictional invoice records in `data/payables.csv` if the file is absent. Subsequent launches reuse that file. Keep the file synthetic. Total payable is the gross value across ledger rows, including flagged copies. The dashboard separately shows the unpaid value. A late payment is a settled invoice with a payment date after its due date.
 
-- Generate reproducible synthetic payment records with labeled audit cases.
-- Validate gross, tax and net amounts against configurable demonstration rates and filer statuses.
-- Detect exact and near duplicates, possible split payments and unusually large or small payments.
-- Compare a fixed-rule baseline with statistical anomaly detection and a logistic regression risk model on independently generated synthetic test data.
-- Review ranked payment flags and reasons in Streamlit, filter by flag type and export the results to Excel.
-- Ask a local rule-based chatbot about the audit results. The 3D avatar loads Three.js from a CDN. An optional LLM integration may be enabled using a separately configured API key.
+The demo assigns 3 risk points to each duplicate copy, 2 to a missing PO, 1 to a late payment and 1 to an amount from PKR 98,000 up to but below the PKR 100,000 approval limit. Zero points is low risk, 1–2 is medium, and 3 or more is high. The first occurrence of a vendor and invoice-number pair is excluded from the duplicate count.
 
 ## Technology
 
-| Component | Tools |
-| --- | --- |
-| Language | Python 3.10+ |
-| Dashboard and charts | Streamlit, Plotly |
-| Data and Excel files | Pandas, NumPy, openpyxl |
-| Statistical models | scikit-learn |
-| Chat interface | Streamlit chat and a Three.js avatar |
+Python 3.10+, Streamlit, pandas, NumPy, Plotly and Three.js. The rule-based assistant runs locally without an API key. The avatar uses Three.js from a CDN when available and an animated CSS avatar offline.
 
-## Screenshots
+## Run locally
 
-- Dashboard overview — screenshot to be added in `docs/screenshots/`.
-- Flagged payment detail and chatbot — screenshot to be added in `docs/screenshots/`.
+Run these commands from Windows PowerShell or Command Prompt.
 
-## Local setup
-
-Open a terminal in the project folder. The commands below use Git Bash on Windows.
-
-```bash
-python -m venv .venv
-source .venv/Scripts/activate
-python -m pip install -r requirements.txt
+```powershell
+git clone https://github.com/Sania1125/smart-payable-auditor-fyp.git
+cd smart-payable-auditor-fyp
+pip install -r requirements.txt
+streamlit run app.py
 ```
 
-On macOS or Linux, use `source .venv/bin/activate` and use `python3` to create the virtual environment if your system uses that command.
-
-When `app.py` is added, start the dashboard and open the local URL shown in the terminal.
-
-```bash
-python -m streamlit run app.py
-```
-
-The planned default chatbot will work locally without an API key. The CDN-hosted avatar requires an internet connection.
+Open the local URL printed by Streamlit. Try **Summarize the audit** or **High-risk vendors** in the right-hand panel.
 
 ## Simulated data and audit interpretation
 

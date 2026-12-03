@@ -1,5 +1,7 @@
 # Smart Payables Auditor
 
+**[Open the live dashboard and chatbot](https://smart-payable-auditor-sania1125.streamlit.app/)**
+
 Smart Payables Auditor is a BS Mathematics final-year project at Bahauddin Zakariya University, Multan. Inspired by a finance internship at DHA Multan, it studies how audit rules and statistical models can help reviewers prioritize payment records and understand why each record was flagged.
 
 ## Working demo

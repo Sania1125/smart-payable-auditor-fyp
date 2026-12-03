@@ -25,10 +25,23 @@ def read_ledger(path, modified):
 
 path = ROOT / "data" / "payables.csv"
 try:
-    ledger = read_ledger(path, path.stat().st_mtime_ns if path.exists() else None)
+    ledger_version = path.stat().st_mtime_ns if path.exists() else None
+    ledger = read_ledger(path, ledger_version)
 except (OSError, ValueError, KeyError) as error:
     st.error(f"Could not read the simulated ledger: {error}")
     st.stop()
+
+ledger_version = ledger_version or path.stat().st_mtime_ns
+
+
+@st.fragment(run_every="5s")
+def monitor_ledger():
+    try:
+        if path.stat().st_mtime_ns != ledger_version:
+            st.rerun()
+    except OSError:
+        st.warning("The invoice file is temporarily unavailable.")
+
 
 st.title("Smart Payable Auditor")
 st.caption("SIMULATED DATA  ·  PKR  ·  PAYABLES REVIEW")
@@ -83,19 +96,25 @@ with left:
 
 with right:
     st.subheader("Audit assistant")
+    monitor_ledger()
     if "audit_chat" not in st.session_state:
         st.session_state.audit_chat = []
     if "avatar_reply" not in st.session_state:
         st.session_state.avatar_reply = 0
 
     def submit(question):
-        st.session_state.audit_chat.extend([("user", question), ("assistant", answer(question, ledger))])
+        try:
+            current = read_ledger(path, path.stat().st_mtime_ns)
+            reply = answer(question, current)
+        except (OSError, ValueError, KeyError):
+            reply = "I couldn't read the current audit data. Please check the invoice file."
+        st.session_state.audit_chat.extend([("user", question), ("assistant", reply)])
         st.session_state.avatar_reply += 1
 
     avatar = (ROOT / "assets" / "avatar.html").read_text(encoding="utf-8")
     avatar = avatar.replace("__REPLY_ID__", str(st.session_state.avatar_reply))
     components.html(avatar, height=195)
-    st.caption("Ask about this simulated ledger")
+    st.caption("Checks the invoice file every 5 seconds while this page is open. Ask about invoices, departments, vendors or audit rules.")
     suggested = st.columns(2)
     for index, question in enumerate(QUESTIONS):
         suggested[index % 2].button(question, on_click=submit, args=(question,), use_container_width=True)

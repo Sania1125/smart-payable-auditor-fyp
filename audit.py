@@ -97,7 +97,7 @@ def vendor_counts(frame):
             .sort_values(["high_risk", "vendor"], ascending=[False, True]))
 
 
-def answer(question, frame):
+def answer_overview(question, frame):
     query = " ".join(re.findall(r"[a-z0-9]+", question.lower()))
     total = money(frame["amount_pkr"])
     flagged = int(frame["risk_score"].gt(0).sum())
@@ -137,3 +137,146 @@ def answer(question, frame):
             f"- {row.vendor}: **{row.high_risk:,}**" for row in counts.itertuples(index=False)
         )
     return UNKNOWN
+
+
+def answer(question, frame):
+    """Answer common audit questions from the current ledger and audit settings."""
+    query = " ".join(re.findall(r"[a-z0-9]+", question.lower()))
+    if not query:
+        return UNKNOWN
+
+    if re.search(r"\b(?:forecast|predict|tax|fraud|legal|tomorrow|yesterday|last month|this month|next month|last year|this year)\b", query):
+        return UNKNOWN
+
+    if re.search(r"\b(risk score|approval limit|risk rules|risk flags|audit rules|duplicate rule)\b", query) and re.match(
+        r"(how|what|why|explain|define)", query
+    ) and not re.search(r"\b(how many|how much|which)\b", query) and not re.search(r"\b(?:inv|row) \d+", query):
+        return (f"The demo approval limit is **PKR {LIMIT:,}**. Amounts from "
+                f"**PKR {int(LIMIT * .98):,}** up to that limit receive 1 point. "
+                "Duplicate copies receive 3 points, missing POs 2, and late payments 1. "
+                "A score of 0 is Low, 1–2 is Medium, and 3 or more is High. "
+                "Duplicate copies are counted after the first matching vendor and invoice number.")
+
+    if re.fullmatch(r"(help|what can (i ask|you do)|show (me )?(examples|questions))", query):
+        return ("Try **Why was ROW-01971 flagged?**, **How many invoices are unpaid?**, "
+                "**Total payable for Finance in March 2026**, **Flagged invoices by department**, "
+                "or **How is the risk score calculated?** Use a month and year for date filters.")
+
+    refs = re.findall(r"\b(inv|row) (\d+)\b", query)
+    if refs:
+        if len(refs) != 1:
+            return UNKNOWN
+        prefix, number = refs[0]
+        ref = f"{prefix.upper()}-{number.zfill(5)}"
+        column = "invoice_number" if prefix == "inv" else "record_id"
+        rows = frame.loc[frame[column].str.upper().eq(ref)]
+        if rows.empty:
+            return f"**{ref}** does not appear in the current ledger."
+        details = []
+        for row in rows.head(5).itertuples(index=False):
+            paid = row.payment_date.strftime("%d %b %Y") if pd.notna(row.payment_date) else "Unpaid"
+            po = row.po_number if pd.notna(row.po_number) and str(row.po_number).strip() else "Missing"
+            details.append(
+                f"- **{row.record_id} · {row.invoice_number}** — {row.vendor}, {row.department}. "
+                f"**PKR {row.amount_pkr:,.2f}**; PO {po}; due {row.due_date:%d %b %Y}; "
+                f"payment {paid}; **{row.risk_flag}** risk ({row.risk_score} points). "
+                f"{row.reasons or 'No flags.'}"
+            )
+        return f"**{len(rows):,} matching ledger rows**\n\n" + "\n".join(details)
+
+    overview = answer_overview(question, frame)
+    if overview != UNKNOWN:
+        return overview
+
+    selected = frame
+    filters = []
+    if re.search(r"\b(?:overdue|past due)\b", query):
+        today = pd.Timestamp.now(tz="Asia/Karachi").tz_localize(None).normalize()
+        selected = selected.loc[selected["payment_date"].isna() & selected["due_date"].lt(today)]
+        filters.append(f"unpaid and past due as of {today:%d %b %Y}, Pakistan time")
+    terms = {
+        "duplicate": (r"\bduplicates?\b", "duplicate copies"),
+        "late": (r"\b(?:paid late|late payments?|late invoices?)\b", "paid late"),
+        "missing_po": (r"\b(?:missing|without|no) (?:a )?(?:po|purchase orders?)\b", "missing PO"),
+        "near_limit": (r"\b(?:near|below|under|close to) (?:the )?(?:approval (?:limit|threshold)|limit)\b", "near approval limit"),
+    }
+    for column, (pattern, label) in terms.items():
+        if re.search(pattern, query):
+            selected = selected.loc[selected[column]]
+            filters.append(label)
+    if re.search(r"\b(?:unpaid|outstanding|open invoices?)\b", query):
+        selected = selected.loc[selected["payment_date"].isna()]
+        filters.append("unpaid")
+    for level in ("high", "medium", "low"):
+        if re.search(rf"\b{level} risk\b", query):
+            selected = selected.loc[selected["risk_flag"].eq(level.title())]
+            filters.append(f"{level} risk")
+    if re.search(r"\bflagged\b", query):
+        selected = selected.loc[selected["risk_score"].gt(0)]
+        filters.append("flagged")
+
+    match = re.search(r"\b(january|february|march|april|may|june|july|august|september|october|november|december) (20\d{2})\b", query)
+    if match:
+        period = pd.to_datetime(match.group(), format="%B %Y").to_period("M")
+        selected = selected.loc[selected["invoice_date"].dt.to_period("M").eq(period)]
+        filters.append(f"invoice month {period}")
+    elif re.search(r"\b20\d{2}\b", query):
+        years = set(re.findall(r"\b20\d{2}\b", query))
+        if len(years) != 1 or re.search(r"\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|before|after|between|from|since)\b", query):
+            return UNKNOWN
+        year = int(years.pop())
+        selected = selected.loc[selected["invoice_date"].dt.year.eq(year)]
+        filters.append(f"invoice year {year}")
+
+    has_entity = False
+    for column in ("vendor", "department"):
+        names = [
+            name for name in frame[column].dropna().unique()
+            if re.search(rf"\b{re.escape(str(name).lower())}\b", query)
+        ]
+        if len(names) > 1:
+            return UNKNOWN
+        if names:
+            selected = selected.loc[selected[column].eq(names[0])]
+            filters.append(str(names[0]))
+            has_entity = True
+
+    group = re.search(r"\bby (vendor|department)s?\b", query)
+    scoped_entity = re.search(r"\b(?:for|from) ([a-z][a-z ]*)", query)
+    if scoped_entity and not has_entity and not re.match(
+        r"(the (ledger|dataset|audit)|all invoices)\b", scoped_entity.group(1)
+    ):
+        return UNKNOWN
+
+    total = re.search(r"\b(?:amount|total|value|how much|sum|balance|payables?)\b", query)
+    count = re.search(r"\b(?:count|how many|number of|list|show|which|breakdown)\b", query)
+    if re.search(r"\b(?:average|median|minimum|maximum|oldest|newest|without duplicates|exclude|excluding|not| or )\b", query):
+        return UNKNOWN
+    if not (total or count or filters or group):
+        return UNKNOWN
+    if not re.search(
+        r"\b(?:invoices?|invoice|payables?|payments?|paid|unpaid|outstanding|overdue|duplicates?|flagged|"
+        r"po|purchase orders?|risk|ledger|audit|approval|balance|vendors?|departments?)\b", query
+    ):
+        return UNKNOWN
+
+    scope = f" ({', '.join(filters)})" if filters else ""
+    if group:
+        grouped = selected.groupby(group.group(1))["amount_pkr"]
+        stats = grouped.sum() if total else grouped.size()
+        top = stats.sort_values(ascending=False).head(10)
+        if top.empty:
+            return f"**0** matching invoice records{scope}."
+        return f"**Top {len(top)} by {group.group(1)}{scope}**\n\n" + "\n".join(
+            f"- {name}: **{'PKR ' + format(value, ',.2f') if total else format(value, ',d') + ' records'}**"
+            for name, value in top.items()
+        )
+    if re.match(r"(list|show|which)\b", query) and "invoice" in query and not total:
+        rows = selected.sort_values(["risk_score", "amount_pkr"], ascending=False).head(5)
+        if rows.empty:
+            return f"**0** matching invoice records{scope}."
+        return f"**{len(selected):,} matching invoice records{scope}. First {len(rows)} by risk and value.**\n\n" + "\n".join(
+            f"- **{row.record_id} · {row.invoice_number}** — {row.vendor}, PKR {row.amount_pkr:,.2f}, {row.reasons or 'no flags'}"
+            for row in rows.itertuples(index=False)
+        )
+    return f"**{len(selected):,}** matching invoice records{scope}, totaling **{money(selected['amount_pkr'])}**."
